@@ -1,10 +1,7 @@
-"""TAP-MIL — evaluation driver for few-shot whole-slide image classification.
+"""TAP-MIL: evaluation driver for few-shot whole-slide image classification.
 
-One command evaluates one cohort at one or more shot settings, over the five
-folds and the five split seeds, and writes a per-run CSV. Everything that needs
-a decision (temperature, view subset, number of EM rounds, and the class prior
-itself) is decided on the validation split; the test split is read once, at the
-end, to compute the metrics.
+One command evaluates one cohort at one or more shot settings, over five folds
+crossed with five split seeds, and writes a per-run CSV.
 
     python run.py --cohort RCC \
         --cache cache/RCC/patch_coords.npz \
@@ -34,10 +31,9 @@ splits       directory holding one sub-directory per split seed, each with
 Protocol
 --------
 A *run* is one fold crossed with one split seed: 25 per shot setting. The
-validation split plays two roles at once, as in the paper: it supplies the
-labelled class proportions that estimate the prior, and it is the split on which
-the temperature, the view subset and the EM round are selected. No test label
-enters any of those decisions.
+validation split plays two roles: it supplies the class proportions that
+estimate the prior, and it selects the temperature, the view subset and the EM
+round. No test label enters any of those decisions.
 """
 
 import argparse
@@ -57,9 +53,8 @@ except Exception:
 
 SHOTS = (1, 4, 16)
 FOLDS = 5
-AUC_MODE = "prob"   # "prob" = AUC on the transport-normalised class probabilities
-                    # (the convention of every number in the paper); "score" = AUC on
-                    # the decision scores before transport (metrics_dual)
+AUC_MODE = "prob"   # "prob" = AUC on the transported probabilities (the default);
+                    # "score" = AUC on the pre-transport scores (metrics_dual)
 
 
 # ---------------------------------------------------------------------------
@@ -73,8 +68,7 @@ def load_cache(path):
     for key in ("names", "P", "C", "S", "N"):
         if key not in z.files:
             raise SystemExit("cache %s has no array %r (found %s)" % (path, key, z.files))
-    # Bind each array once: an npz member is decompressed on every access, so
-    # indexing `z["P"][i]` inside the loop would re-read the whole tensor per slide.
+    # Bind each array once: an npz member is decompressed on every access.
     names, P_, C_, S_, N_ = z["names"], z["P"], z["C"], z["S"], z["N"]
     PC, CD, SUM, NP = {}, {}, {}, {}
     for i in range(len(names)):
@@ -145,17 +139,14 @@ def evaluate_unit(sp, fold, PC, CD, SUM, NP, ANCH, lab, C):
     pri = np.array([(yva == c).sum() for c in range(C)], dtype=np.float64)
     pri = pri / pri.sum()
 
-    # Domain correction is centred on every slide this unit sees, support and
-    # query alike -- an unsupervised statistic, so no label crosses over.
+    # Centring sees every slide of the unit; it is unsupervised, so no label leaks.
     union = tr + va + te
     V = MC.Views(PC, CD, SUM, NP, ANCH, union, center=True)
     prot = V.prot_all(tr, lab, C, need=("bag", "patch", "hist", "sub"))
     if prot["bag"] is None or prot["patch"] is None or prot["hist"] is None:
         return None
 
-    # Forward selection of the view subset on the validation split. The bag view
-    # is scored alongside the candidates because `mix` falls back to the bare bag
-    # scores when the selection comes back empty.
+    # The bag view is scored with the candidates because `mix` falls back to it.
     SCv = V.score_all(va, prot, views=["bag"] + MC.CAND_MVTPE)
     chosen = MC.greedy_views(SCv, pri, yva, MC.CAND_MVTPE, with_bag=False, max_k=4)
 
@@ -163,8 +154,7 @@ def evaluate_unit(sp, fold, PC, CD, SUM, NP, ANCH, lab, C):
     Sv = MC.mix(chosen, SCv, False)
     bT, _ = MC.tune_temperature(Sv, pri, yva)
 
-    # EM refinement: the query pseudo-labels sharpen the prototypes for
-    # r = 0..ROUNDS_MLE steps; r is taken at the maximum of the validation curve.
+    # EM refinement; r is the argmax of the validation curve.
     curve = {}
     MC.em_refine_mle(V, te, pri, bT, prot, chosen, False, C,
                      tr=tr, lab=lab, rounds=MC.ROUNDS_MLE, mstep="mle",
