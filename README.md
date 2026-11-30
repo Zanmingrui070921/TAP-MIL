@@ -124,7 +124,7 @@ query label enters any decision.
 The paper this code accompanies is under review. Until it appears, cite the repository:
 
 > Zan, M. (2026). *TAP-MIL: reference code for transductive
-> adjusted-prior MIL.* GitHub. https://github.com/zanmingrui/TAP-MIL
+> adjusted-prior MIL.* GitHub. https://github.com/Zanmingrui070921/TAP-MIL
 
 ## Licence
 
