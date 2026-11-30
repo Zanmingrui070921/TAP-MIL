@@ -1,0 +1,7 @@
+# Store text with LF in the repository regardless of the local core.autocrlf,
+# so that a clone on Windows and a clone on Linux hold byte-identical files.
+* text=auto eol=lf
+
+# Data that never enters the repository but must never be rewritten either.
+*.npz binary
+*.h5  binary
