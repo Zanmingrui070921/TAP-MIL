@@ -9,31 +9,10 @@ crossed with five split seeds, and writes a per-run CSV.
         --splits splits/RCC \
         --shots 1,4,16 --out results
 
-Inputs
-------
-cache        .npz with five arrays, one entry per slide (row order must match):
-               names  [N]        slide identifiers (str)
-               P      [N, M, d]  patch embeddings, float16 accepted
-               C      [N, M, 2]  patch coordinates in pixels, (0, 0) = padding
-               S      [N, d]     sum of the raw patch embeddings of the slide
-               N      [N]        patch count of the raw slide (before the subsample)
-             `P` and `C` must share the same padding layout. `S` and `N` describe
-             the whole slide, not the subsample, so `S / N` is the bag mean and
-             neither can be recovered from `P` when a slide has more than M patches.
-
-labels       .csv with header `name,label`; label is an integer in [0, C-1].
-
-splits       directory holding one sub-directory per split seed, each with
-             `data_split_shot{K}.json` for K in {1, 4, 16}. Every json maps
-             `train_{f}` / `val_{f}` / `test_{f}`, f = 0..4, to lists of slide
-             identifiers.
-
-Protocol
---------
-A *run* is one fold crossed with one split seed: 25 per shot setting. The
-validation split plays two roles: it supplies the class proportions that
-estimate the prior, and it selects the temperature, the view subset and the EM
-round. No test label enters any of those decisions.
+The cache, label and split formats are in README.md. A *run* is one fold crossed
+with one split seed: 25 per shot setting. The validation split supplies the class
+proportions that estimate the prior, and selects the temperature, the view subset
+and the EM round; no test label enters any of those decisions.
 """
 
 import argparse
@@ -53,8 +32,8 @@ except Exception:
 
 SHOTS = (1, 4, 16)
 FOLDS = 5
-AUC_MODE = "prob"   # "prob" = AUC on the transported probabilities (the default);
-                    # "score" = AUC on the pre-transport scores (metrics_dual)
+AUC_MODE = "prob"   # "prob": AUC on the transported probabilities (default);
+                    # "score": on the pre-transport scores (metrics_dual)
 
 
 # ---------------------------------------------------------------------------
@@ -108,11 +87,8 @@ def load_splits(root, shot):
 
 
 def anchor_pool(PC, k=MC.K_ANCH, seed=7):
-    """Anchor patches for the instance-histogram view.
-
-    Deterministic: slides sorted by name, first 32 patches of each, then a fixed
-    random draw of `k` anchors.
-    """
+    """Anchors for the histogram view: first 32 patches of the first 300 slides
+    in name order, then a fixed draw of `k` of them. Deterministic."""
     A = np.concatenate([PC[n][:32] for n in sorted(PC)[:300]], axis=0)
     return A[np.random.default_rng(seed).choice(len(A), k, replace=False)]
 
@@ -121,11 +97,8 @@ def anchor_pool(PC, k=MC.K_ANCH, seed=7):
 # One run
 # ---------------------------------------------------------------------------
 def evaluate_unit(sp, fold, PC, CD, SUM, NP, ANCH, lab, C):
-    """Evaluate one (seed, fold) unit at one shot setting.
-
-    Returns a dict of metrics, or None when the unit is degenerate (a class has
-    no support slide in the cache, or a split is empty).
-    """
+    """One (seed, fold) unit at one shot setting; None if the unit is degenerate
+    (a class has no support slide in the cache, or a split is empty)."""
     tr = [n for n in sp["train_%d" % fold] if n in PC]
     va = [n for n in sp["val_%d" % fold] if n in PC]
     te = [n for n in sp["test_%d" % fold] if n in PC]
@@ -139,18 +112,18 @@ def evaluate_unit(sp, fold, PC, CD, SUM, NP, ANCH, lab, C):
     pri = np.array([(yva == c).sum() for c in range(C)], dtype=np.float64)
     pri = pri / pri.sum()
 
-    # Centring sees every slide of the unit; it is unsupervised, so no label leaks.
+    # Centring sees every slide of the unit; it is unsupervised, no label leaks.
     union = tr + va + te
     V = MC.Views(PC, CD, SUM, NP, ANCH, union, center=True)
     prot = V.prot_all(tr, lab, C, need=("bag", "patch", "hist", "sub"))
     if prot["bag"] is None or prot["patch"] is None or prot["hist"] is None:
         return None
 
-    # The bag view is scored with the candidates because `mix` falls back to it.
+    # The bag is scored alongside the candidates: `mix` falls back to it.
     SCv = V.score_all(va, prot, views=["bag"] + MC.CAND_MVTPE)
     chosen = MC.greedy_views(SCv, pri, yva, MC.CAND_MVTPE, with_bag=False, max_k=4)
 
-    # Temperature on the same split, at the selected view subset.
+    # Temperature on the same split, at the chosen subset.
     Sv = MC.mix(chosen, SCv, False)
     bT, _ = MC.tune_temperature(Sv, pri, yva)
 

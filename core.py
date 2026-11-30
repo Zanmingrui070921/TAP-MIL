@@ -1,8 +1,4 @@
-"""TAP-MIL: method primitives. Pure numpy, no I/O.
-
-Normalisation, entropic transport with a prescribed column marginal, metrics,
-views and class prototypes, greedy view selection, EM refinement.
-"""
+"""TAP-MIL: method primitives, numpy only, no I/O."""
 
 import numpy as np
 
@@ -19,14 +15,14 @@ VIEW_ALL = ["bag"] + VIEW_PATCH + VIEW_EXTRA
 CAND_MVTPE = ["ptopk5", "ptopk25", "pmean", "hist", "regmax", "regmean", "subspace"]
 ROUNDS_MLE = 8          # M-steps; r = 0 skips the EM
 MSTEP_MODES = ("mle", "soft", "soft_hist")
-_METRICS_WARNED = False     # the missing-sklearn notice is printed once, not per run
+_METRICS_WARNED = False
 
 
 # ---------------------------------------------------------------------------
 # Utilities
 # ---------------------------------------------------------------------------
 def unit(X):
-    """Row-wise L2 normalisation; the 1e-9 floor keeps zero rows finite."""
+    """Row-wise L2 normalisation. The 1e-9 floor keeps zero rows finite."""
     return X / (np.linalg.norm(X, axis=-1, keepdims=True) + 1e-9)
 
 
@@ -40,9 +36,8 @@ def zs(S):
 # ---------------------------------------------------------------------------
 
 def sinkhorn(S, prior, T, iters=60):
-    """Entropic transport of `S` [N, C] to row sums 1/N and column sums `prior`.
-
-    `prior` holds the class proportions and `T` is the temperature.
+    """Transport `S` [N, C] to row sums 1/N and column sums `prior`, at
+    temperature `T`. The marginals are re-imposed `iters` times.
     """
     K = np.exp((S - S.max()) / max(T, 1e-9))
     r = np.ones(len(S)) / len(S)
@@ -59,7 +54,8 @@ def sinkhorn(S, prior, T, iters=60):
 # Metrics
 # ---------------------------------------------------------------------------
 def _row_norm(P):
-    """Normalise rows to sum to one; a matrix already normalised is returned as is."""
+    """Rows to sum one. A matrix that already sums to one is returned as is,
+    not softmaxed a second time."""
     P = np.asarray(P, dtype=np.float64)
     if not np.allclose(P.sum(1), 1.0, atol=1e-6):
         Q = P - P.max(1, keepdims=True)
@@ -69,11 +65,7 @@ def _row_norm(P):
 
 
 def _warn_missing_metrics(exc):
-    """Report once, on stderr, why AUC and F1 come back as nan.
-
-    scikit-learn is optional: ACC is computed without it, so a missing install
-    still yields accuracies, and the notice is printed once rather than per run.
-    """
+    """One stderr notice, once: AUC and F1 need scikit-learn, ACC does not."""
     global _METRICS_WARNED
     if _METRICS_WARNED:
         return
@@ -84,15 +76,10 @@ def _warn_missing_metrics(exc):
 
 
 def metrics3(y_true, P, C=None):
-    """Return (acc %, auc %, macro-F1 %).
+    """(acc %, auc %, macro-F1 %) from `P` [N, C] class scores.
 
-    `P` is [N, C] scores; rows that do not sum to one are softmaxed first.
-    Binary cohorts rank the positive class (0.5 when only one class is present);
-    multiclass cohorts are averaged one-vs-rest.
-
-    AUC depends only on the cross-sample ranking, so a per-row rescaling changes
-    it. The transport rescales each row, hence its AUC is not comparable with a
-    baseline scoring the logits; `metrics_dual` restores that.
+    Binary cohorts rank the positive class (0.5 if only one is present);
+    multiclass is averaged one-vs-rest.
     """
     y_true = np.asarray(y_true)
     P = _row_norm(P)
@@ -119,9 +106,9 @@ def metrics3(y_true, P, C=None):
 def metrics_dual(y_true, P_acc, S_rank, C=None):
     """ACC and macro-F1 from `P_acc`, AUC from `S_rank`.
 
-    ACC and F1 survive the per-row rescaling of the transport, AUC does not;
-    passing the pre-transport scores as `S_rank` makes the AUC comparable with a
-    baseline scoring the logits. `S_rank is P_acc` equals `metrics3`.
+    The transport rescales each row, which breaks the cross-slide ranking AUC
+    relies on, so `S_rank` takes the scores from before it. `S_rank is P_acc`
+    equals `metrics3`.
     """
     y_true = np.asarray(y_true)
     A = _row_norm(P_acc)
@@ -152,9 +139,9 @@ def metrics_dual(y_true, P_acc, S_rank, C=None):
 class Views:
     """View construction and scoring for one cohort.
 
-    center=True subtracts the mean over train + val + query and renormalises,
-    which is the domain correction. Normalise before centring, not after; the
-    reverse order flattens the few-patch slides.
+    center=True subtracts the mean over train + val + query and renormalises.
+    Normalise before centring, not after; the reverse order flattens slides with
+    few patches.
     """
 
     def __init__(self, PC, CD, SUM, NP, ANCH, union, center=True):
@@ -164,7 +151,7 @@ class Views:
         P_ = {n: unit(PC[n][self.mask[n]]) for n in PC}                  # padded rows dropped
         mb = np.stack([B[n] for n in union]).mean(0)
         mp = np.stack([P_[n].mean(0) for n in union]).mean(0)
-        # Uncentred features, used by the zero-shot text view. References, no copy.
+        # Uncentred, for the text view. References, not copies: do not write in place.
         self.Fb_raw, self.Fp_raw = B, P_
         if center:
             self.Fb = {n: unit((B[n] - mb)[None])[0] for n in PC}
@@ -217,7 +204,7 @@ class Views:
         return out
 
     def prot_all(self, tr, lab, C, need=("bag", "patch", "hist", "sub")):
-        """Build the requested prototypes; keys match what `score_all` expects."""
+        """Build the requested prototypes; keys match what `score_all` reads."""
         pr = {}
         if "bag" in need:
             pr["bag"] = self.prot_bag(tr, lab, C)
@@ -344,8 +331,7 @@ class Views:
                 acc = zs(Sb) if acc is None else acc + zs(Sb)
             out["subspace"] = acc / 4.0
         if "text" in views and pr.get("text") is not None:
-            # Zero-shot text view: patch x text-prototype scores on the uncentred
-            # features, averaged over the top-K patches. K is a count, not a
+            # Zero-shot text view on the uncentred features; K is a count, not a
             # percentage (pr["text_topk"], default 10).
             W = np.asarray(pr["text"], dtype=np.float64)          # [512, C]
             tk = int(pr.get("text_topk", 10))
@@ -365,8 +351,8 @@ class Views:
 def needed_views(viewset, with_bag):
     """Views `score_all` must compute for `mix`.
 
-    with_bag=True adds the bag. Without it the bag is still needed when the set
-    is empty, because `mix` then returns the bag scores themselves.
+    The bag is needed even with with_bag=False, because an empty view set falls
+    back to the bag scores.
     """
     v = list(viewset)
     if with_bag:
@@ -375,10 +361,10 @@ def needed_views(viewset, with_bag):
 
 
 def mix(viewset, SC, with_bag):
-    """Fuse view scores: mean of z-scores, `with_bag` deciding whether the bag enters.
+    """Mean of the z-scored views; `with_bag` decides whether the bag enters.
 
-    with_bag=False returns the raw bag scores when the set is empty, so `SC` must
-    then contain "bag".
+    With with_bag=False and an empty set the raw bag scores come back, so `SC`
+    must then hold "bag".
     """
     if with_bag:
         parts = [zs(SC["bag"])] + [zs(SC[v]) for v in viewset]
@@ -405,12 +391,12 @@ def rank_cols(S):
     out = np.empty((N, C))
     for c in range(C):
         v = S[:, c]
-        o = np.argsort(v, kind="mergesort")     # stable, so the result does not move
+        o = np.argsort(v, kind="mergesort")     # stable: a tie must rank the same everywhere
         r = np.empty(N)
         r[o] = np.arange(N, dtype=np.float64)
         vs = v[o]
         i = 0
-        while i < N:                            # average rank within a tie
+        while i < N:                            # a tie shares the average rank
             j = i
             while j + 1 < N and vs[j + 1] == vs[i]:
                 j += 1
@@ -422,12 +408,9 @@ def rank_cols(S):
 
 
 def mix_mode(viewset, SC, with_bag, mode="mean", weights=None):
-    """Fusion family. `mode`:
-
-      "mean" -> identical to `mix` (equal weights after z-scoring)
-      "rank" -> equal weights after per-column rank normalisation
-      "med"  -> element-wise median of the z-scored views
-      "w"    -> z-scored views, weighted by `weights`
+    """Fusion family. `mode`: "mean" (identical to `mix`), "rank" (per-column
+    rank normalisation), "med" (element-wise median of the z-scored views),
+    "w" (weighted by `weights`).
     """
     if mode == "mean":
         return mix(viewset, SC, with_bag)
@@ -462,17 +445,17 @@ def tune_temperature(Sv, pri, yva):
 
 
 def hist_feats(V, ns):
-    """Histogram features of a batch; no prototype involved, so the EM leaves them alone."""
+    """Histogram features of a batch."""
     if not ns:
         return np.zeros((0, len(V.ANCH)))
     return np.stack([V.hist(n) for n in ns])
 
 
 def _mstep_soft(V, te, prot, Pm, C, a_hist=0.0, Hq=None):
-    """Soft M-step: the support prototype enters with weight one.
+    """Soft M-step: prototype plus weighted query mean, weight one each.
 
-    bag: unit(pb[c] + sum_i w_i x_i / sum_i w_i); patch: the same, mixed 1/2.
-    The histogram moves only when `a_hist > 0`; `sub` is carried over unchanged.
+    The patch prototype is mixed 1/2 with the same quantity. The histogram moves
+    only when `a_hist > 0`; `sub` is carried over.
     """
     Xt = np.stack([V.Fb[n] for n in te])
     nw = []
@@ -509,12 +492,11 @@ def _mstep_soft(V, te, prot, Pm, C, a_hist=0.0, Hq=None):
 
 
 def _mstep_mle(V, te, prot, Pm, C, tr, lab, Hq, Hs, labq=None):
-    """Hard-count M-step: every slide votes once, support and query together.
+    """Hard-count M-step: mean of the support slides of class c and the query
+    slides assigned to c (`labq`, default `Pm.argmax(1)`), every slide once.
 
-    p[c] is the mean over the support slides of class c and the query slides
-    assigned to c (`labq`, default `Pm.argmax(1)`). A count leaves no
-    hyper-parameter, and unlike `_mstep_soft` the query enters as hard
-    assignments rather than soft weights.
+    No hyper-parameter, and unlike `_mstep_soft` the query enters as hard
+    assignments rather than weights.
     """
     labq = Pm.argmax(1) if labq is None else labq
     Xt = np.stack([V.Fb[n] for n in te])
@@ -565,17 +547,10 @@ def em_refine_mle(V, te, pri, bT, prot, viewset, with_bag, C, tr=None, lab=None,
                   mix_fn=None):
     """Run r = 0..rounds, r being the number of M-steps already applied.
 
-    `rounds=k` therefore makes k+1 evaluations and k updates; `mstep="soft"`
-    makes k evaluations and k-1 updates.
-
-    `curve`, if given, collects one entry per round:
-      curve["r"]  : [0..rounds]
-      curve["te"] : test ACC, reported but never used to select
-      curve["va"] : validation ACC, the selection criterion
-      curve["P"] / curve["S"] : assignments and scores, so the chosen round can
-                    be read back without recomputing it
-
-    Returns (prot, Pm, S) of the last round.
+    `rounds=k` makes k+1 evaluations and k updates ("soft": k and k-1). `curve`
+    collects per round: "r", "te" (test ACC, never used to select), "va"
+    (validation ACC, the selection criterion), "P" and "S". Returns the last
+    round's (prot, Pm, S).
     """
     if mstep not in MSTEP_MODES:
         raise ValueError("unknown mstep=%r (choose from %s)" % (mstep, ",".join(MSTEP_MODES)))
@@ -630,10 +605,8 @@ def em_refine_mle(V, te, pri, bT, prot, viewset, with_bag, C, tr=None, lab=None,
 
 
 def pick_best_round(vals, tie="first"):
-    """Index of the argmax of `vals`; `tie` decides a draw.
-
-    tie="first" -> the smallest r (default)
-    tie="last"  -> the largest r
+    """Index of the argmax of `vals`; a draw goes to the smallest r ("first",
+    the default) or the largest r ("last").
     """
     if not vals:
         raise ValueError("empty curve")
@@ -649,8 +622,8 @@ def pick_best_round(vals, tie="first"):
 def greedy_views(SCv, pri, yva, cand, with_bag, max_k=4):
     """Forward selection of the view subset on validation accuracy.
 
-    `cand` is traversed in order and a candidate replaces the incumbent only on a
-    strict improvement, so a tie keeps the earlier one on any platform.
+    `cand` is traversed in order and only a strict improvement replaces the
+    incumbent, so a tie keeps the earlier view on any platform.
     """
     chosen, best = [], -1.0
     for _ in range(max_k):
