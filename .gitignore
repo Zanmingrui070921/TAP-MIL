@@ -1,6 +1,8 @@
 # --- artefacts this package produces or consumes -------------------------
-cache/                 # feature caches (rebuild with build_cache.py)
-results/               # run.py output
+# feature caches, rebuilt with build_cache.py
+cache/
+# run.py output: one CSV per cohort
+results/
 *.npz
 *.h5
 

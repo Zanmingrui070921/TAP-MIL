@@ -38,6 +38,7 @@ VIEW_ALL = ["bag"] + VIEW_PATCH + VIEW_EXTRA
 CAND_MVTPE = ["ptopk5", "ptopk25", "pmean", "hist", "regmax", "regmean", "subspace"]
 ROUNDS_MLE = 8          # r in {0..8} = updates already applied; r = 0 skips the EM
 MSTEP_MODES = ("mle", "soft", "soft_hist")
+_METRICS_WARNED = False     # the missing-sklearn notice is printed once, not per run
 
 
 # ---------------------------------------------------------------------------
@@ -96,6 +97,22 @@ def _row_norm(P):
 # Metrics
 # ---------------------------------------------------------------------------
 
+def _warn_missing_metrics(exc):
+    """Say once, on stderr, why AUC and F1 come back as nan.
+
+    scikit-learn is optional here: ACC is computed above it, so an install that
+    lacks the metrics still produces accuracies. Returning nan in silence would
+    make that look like a property of the data.
+    """
+    global _METRICS_WARNED
+    if _METRICS_WARNED:
+        return
+    _METRICS_WARNED = True
+    import sys
+    sys.stderr.write("core: scikit-learn unavailable (%s); ACC is returned, "
+                     "AUC and F1 are nan. Install it with `pip install scikit-learn`.\n" % exc)
+
+
 def metrics3(y_true, P, C=None):
     """Return (acc%, auc%, macro-F1%), the metric convention of the paper.
 
@@ -125,7 +142,8 @@ def metrics3(y_true, P, C=None):
     try:
         from sklearn.metrics import f1_score, roc_auc_score
         from sklearn.preprocessing import label_binarize
-    except Exception:
+    except Exception as exc:
+        _warn_missing_metrics(exc)
         return 100.0 * acc, float("nan"), float("nan")
     if C == 2:
         auc = 0.5 if len(np.unique(y_true)) < 2 else float(roc_auc_score(y_true, P[:, 1]))
@@ -158,7 +176,8 @@ def metrics_dual(y_true, P_acc, S_rank, C=None):
     try:
         from sklearn.metrics import f1_score, roc_auc_score
         from sklearn.preprocessing import label_binarize
-    except Exception:
+    except Exception as exc:
+        _warn_missing_metrics(exc)
         return 100.0 * acc, float("nan"), float("nan")
     if C == 2:
         auc = 0.5 if len(np.unique(y_true)) < 2 else float(roc_auc_score(y_true, R[:, 1]))
@@ -417,11 +436,18 @@ def mix(viewset, SC, with_bag):
       with_bag=True  -> mean(zs(bag), zs(v1), ...)
       with_bag=False -> mean(zs(v1), ...), and the raw bag scores when the set
                         is empty.
+
+    The empty-set branch reads `SC["bag"]`, so whoever scores the candidate set
+    has to include the bag view in that call; `needed_views` is the same rule for
+    the calls that know their view set in advance.
     """
     if with_bag:
         parts = [zs(SC["bag"])] + [zs(SC[v]) for v in viewset]
         return np.mean(parts, axis=0)
     if not viewset:
+        if "bag" not in SC:
+            raise KeyError("mix: empty view set and no 'bag' scores; pass "
+                           "['bag'] + viewset to score_all (see needed_views)")
         return SC["bag"]
     return np.mean([zs(SC[v]) for v in viewset], axis=0)
 
@@ -553,7 +579,7 @@ def _mstep_soft(V, te, prot, Pm, C, a_hist=0.0, Hq=None):
             m = (Hq * w[:, None]).sum(0) / w.sum()
             nh.append(unit(((1.0 - a_hist) * ph[c] + a_hist * m)[None])[0])
         ph = np.stack(nh, axis=0)
-    return {"bag": pb, "patch": pp, "hist": ph, "sub": prot.get("sub"), "pn": prot.get("pn")}
+    return {"bag": pb, "patch": pp, "hist": ph, "sub": prot.get("sub")}
 
 
 def _mstep_mle(V, te, prot, Pm, C, tr, lab, Hq, Hs, labq=None):
@@ -609,7 +635,7 @@ def _mstep_mle(V, te, prot, Pm, C, tr, lab, Hq, Hs, labq=None):
                 k += 1
             nh.append(unit((acc / k)[None])[0] if k else ph[c])
         ph = np.stack(nh, axis=0)
-    return {"bag": pb, "patch": pp, "hist": ph, "sub": prot.get("sub"), "pn": prot.get("pn")}
+    return {"bag": pb, "patch": pp, "hist": ph, "sub": prot.get("sub")}
 
 
 def em_refine_mle(V, te, pri, bT, prot, viewset, with_bag, C, tr=None, lab=None,
@@ -640,7 +666,7 @@ def em_refine_mle(V, te, pri, bT, prot, viewset, with_bag, C, tr=None, lab=None,
     Hq = hist_feats(V, te) if (mstep != "soft" and has_hist) else None
     cur = {"bag": prot["bag"].copy(), "patch": prot["patch"].copy(),
            "hist": None if not has_hist else prot["hist"].copy(),
-           "sub": prot.get("sub"), "pn": prot.get("pn"),
+           "sub": prot.get("sub"),
            # Text prototypes are not estimated from samples, so they pass through
            # every round unchanged.
            "text": prot.get("text"), "text_topk": prot.get("text_topk", 10)}
@@ -683,12 +709,18 @@ def em_refine_mle(V, te, pri, bT, prot, viewset, with_bag, C, tr=None, lab=None,
 
 
 def pick_best_round(vals, tie="first"):
-    """Pick the round index: argmax of the curve, ties to the smallest r."""
+    """Pick the round index: argmax of the curve, with `tie` deciding a draw.
+
+    tie="first" -> the smallest r (the default, and the reading used in the paper)
+    tie="last"  -> the largest r, for anyone who wants the later end of a flat top
+    """
     if not vals:
         raise ValueError("empty curve")
+    if tie not in ("first", "last"):
+        raise ValueError("unknown tie=%r (choose 'first' or 'last')" % (tie,))
     best = 0
     for i in range(1, len(vals)):
-        if vals[i] > vals[best]:
+        if vals[i] > vals[best] or (tie == "last" and vals[i] == vals[best]):
             best = i
     return best
 

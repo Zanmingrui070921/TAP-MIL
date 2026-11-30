@@ -153,8 +153,10 @@ def evaluate_unit(sp, fold, PC, CD, SUM, NP, ANCH, lab, C):
     if prot["bag"] is None or prot["patch"] is None or prot["hist"] is None:
         return None
 
-    # Forward selection of the view subset on the validation split.
-    SCv = V.score_all(va, prot, views=MC.CAND_MVTPE)
+    # Forward selection of the view subset on the validation split. The bag view
+    # is scored alongside the candidates because `mix` falls back to the bare bag
+    # scores when the selection comes back empty.
+    SCv = V.score_all(va, prot, views=["bag"] + MC.CAND_MVTPE)
     chosen = MC.greedy_views(SCv, pri, yva, MC.CAND_MVTPE, with_bag=False, max_k=4)
 
     # Temperature on the same split, at the selected view subset.

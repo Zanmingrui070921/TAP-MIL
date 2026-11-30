@@ -111,9 +111,9 @@ numbers do not move. UBC-OCEAN has no base partition of its own, hence its five 
   Genomic Data Commons, UBC-OCEAN from the release accompanying its publication. The
   caches are derived artefacts of those images and are not redistributed; the recipe
   above rebuilds them.
-* **The baselines.** Eighteen methods are compared in the paper; each is run from its
-  own released code under our protocol (shared features and support draws). They are
-  not vendored here.
+* **The baselines.** Eighteen baselines are compared in the paper, nineteen methods
+  counting this one; each baseline is run from its own released code under our protocol
+  (shared features and support draws). They are not vendored here.
 * **The statistical analysis.** Paired fold-level tests, their multiplicity
   correction and the win/tie/loss scoreboard live in the analysis scripts of the
   paper, not in this package. Nothing here computes a p-value: what `run.py` writes is
