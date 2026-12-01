@@ -84,7 +84,9 @@ matches the published one array for array. Raw patches never enter the package.
 
 **Splits** — `splits/<COHORT>/seed<k>/data_split_shot<K>.json` for K in 1, 4, 16. Each
 json maps `train_{f}`, `val_{f}`, `test_{f}`, f = 0..4, to lists of slide identifiers.
-Five seed directories per cohort give 5 folds x 5 seeds = 25 runs per shot setting.
+Five seed directories per cohort give 25 runs per shot setting. On the two TCGA cohorts
+the five seeds share one fixed five-fold partition and differ only in the support draw;
+on UBC-OCEAN each seed holds its own partition.
 
 | cohort | seed directories | slides | classes | validation size |
 |---|---|---|---|---|
@@ -92,9 +94,10 @@ Five seed directories per cohort give 5 folds x 5 seeds = 25 runs per shot setti
 | TCGA-NSCLC | `seed0, seed7, seed13, seed21, seed29` | 1053 | 2 | 221-223 |
 | UBC-OCEAN | `seed7, seed13, seed21, seed29, seed42` | 527 | 5 | 85 |
 
-In each cohort `seed0` is the base partition the original layout calls `libra`; the other
-four were drawn once with the same generator. All five are fixed. UBC-OCEAN has no base
-partition, hence its five seeds.
+On the two TCGA cohorts `seed0` holds the base partition the original layout calls
+`libra`, and the other four reuse it. UBC-OCEAN ships no base partition, so each of its
+five seeds holds a different partition, drawn once with the same generator. Its
+directories sit under `splits/UBC/`.
 
 ## What is not here
 
@@ -106,7 +109,7 @@ partition, hence its five seeds.
 * **The statistical analysis.** The paired fold-level tests, their multiplicity
   correction and the win/tie/loss scoreboard live in the paper's analysis scripts.
   Nothing here computes a p-value; `run.py` writes the per-run accuracy, AUC and F1 that
-  such a test reads. One reading rule carries over: on 85-221 query slides accuracy moves
+  such a test reads. One reading rule carries over: on 105-219 query slides accuracy moves
   in steps of 0.45 pp or more, so a difference of at most 0.1 pp means the same slides
   were classified correctly.
 
