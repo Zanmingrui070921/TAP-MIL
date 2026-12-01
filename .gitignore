@@ -1,5 +1,5 @@
 # --- artefacts this package produces or consumes -------------------------
-# feature caches, rebuilt with build_cache.py
+# feature caches (derived artefacts, not distributed)
 cache/
 # run.py output: one CSV per cohort
 results/

@@ -7,14 +7,13 @@ rather than assumed uniform.
 ```
 core.py          method primitives (numpy only, no I/O)
 run.py           evaluation driver: cohort -> per-run acc / auc / f1
-build_cache.py   pack CLAM feature files into the cache that run.py reads
 splits/          fold and support-draw definitions for the three cohorts
 ```
 
 ## Install
 
 ```
-pip install -r requirements.txt      # numpy, scikit-learn (metrics), h5py (build_cache only)
+pip install -r requirements.txt      # numpy, scikit-learn (metrics)
 ```
 
 Python 3.9 or newer. No GPU and no deep-learning framework: features are frozen
@@ -67,18 +66,12 @@ subsample. The draw is a deterministic function of the slide name.
 `P` and `C` must share the padding layout. `S` and `N` describe the **whole slide**,
 not the subsample: they are the sum and count of every patch the encoder produced, so
 `S / N` is the bag mean. Neither follows from `P` once a slide has more than `M` patches,
-so `build_cache.py` computes both from the full feature matrix; this is what lets the
+so both are computed from the full feature matrix at build time; this is what lets the
 subsampled cache reproduce the numbers.
 
-`build_cache.py` performs this step on CLAM `.h5` files (keys `features` and `coords`)
-and writes the five arrays above:
-
-```
-python build_cache.py --h5 /data/TCGA-RCC/features/h5_files --out cache/RCC
-```
-
-It keeps the subsample rule, including the float32 summation of `S`, so a rebuilt cache
-matches the published one array for array. Raw patches never enter the package.
+Two details of the construction are easy to miss and matter for a rebuild: the subsample is
+a `crc32` draw on the slide name, and `S` is summed in float32 over the full patch matrix.
+Raw patches never enter the package.
 
 **Labels** — a `.csv` with header `name,label`, `label` an integer in `[0, C-1]`.
 
@@ -103,7 +96,7 @@ directories sit under `splits/UBC/`.
 
 * **Images and feature caches.** TCGA-RCC and TCGA-NSCLC come from the Genomic Data
   Commons, UBC-OCEAN from its publication's release. The caches are derived artefacts
-  and are not redistributed; the recipe above rebuilds them.
+  and are not redistributed; the construction is described above.
 * **The baselines.** Eighteen baselines, nineteen methods counting this one. Each is run
   from its own released code under our protocol (shared features and support draws).
 * **The statistical analysis.** The paired fold-level tests, their multiplicity
