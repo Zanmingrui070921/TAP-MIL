@@ -1,7 +1,7 @@
 # TAP-MIL
 
 Reference code for **Transductive Adjusted-Prior MIL**, a few-shot whole-slide image
-classifier that treats the test-time class distribution as a quantity to be estimated
+classifier that treats the class prior at test time as a quantity to be estimated
 rather than assumed uniform.
 
 ```
@@ -108,12 +108,12 @@ directories sit under `splits/UBC/`.
 
 ## Protocol in one paragraph
 
-For each run the labelled validation split plays two roles: it supplies the class
+For each run the labelled calibration split plays two roles: it supplies the class
 proportions that estimate the prior, and it selects the temperature, the view subset (up
-to four of seven aggregation operators, chosen greedily) and the number of EM rounds. The
-query split is then scored once: a Sinkhorn assignment with the estimated column
-marginal, after r rounds in which query pseudo-labels refine the class prototypes. No
-query label enters any decision.
+to four of seven views, chosen greedily) and the number of EM rounds. The query set is
+then scored once: a Sinkhorn assignment with the estimated column marginal, after r
+rounds in which query pseudo-labels refine the class prototypes. No query label enters
+any decision.
 
 ## Citation
 
